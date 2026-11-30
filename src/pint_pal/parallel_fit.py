@@ -19,7 +19,7 @@ import pint.toa
 # note that this could be defined elsewhere (e.g., in a config file)
 # many of them will be fixed to zero during fits
 # this initial list is for all models
-_extraparnames = ["PX", "F2"]
+_extraparnames = ["PX", "F2", "DM1", "DM2"]
 # only for ELL1 using PB
 _ell1pbextraparnames = ["M2", "SINI", "PBDOT", "A1DOT", "EPS1DOT", "EPS2DOT"]
 # only for ELL1 using FB0
@@ -45,6 +45,7 @@ _linked_pars_to_add = {
     "EPS1DOT": ["EPS2DOT"],
     "EPS2DOT": ["EPS1DOT"],
     "H4": ["H3"],
+    "DM2": ["DM1"],
 }
 # if one of these gets removed, make sure to remove the others too
 _linked_pars_to_remove = {
@@ -53,6 +54,7 @@ _linked_pars_to_remove = {
     "EPS1DOT": ["EPS2DOT"],
     "EPS2DOT": ["EPS1DOT"],
     "H3": ["H4"],
+    "DM1": ["DM2"],
 }
 # do not initialize these to 0
 _default_values = {"SINI": 0.5, "STIGMA": 0.5}
@@ -328,6 +330,12 @@ class TestFitter:
             for x in self.extraparnames
             if not x in self.m_base.params or self.m_base[x].value is None
         }
+        # DM1 and DM2 can only be fitted with a DMEPOCH: use PEPOCH if the model has none. They are 0 except in their
+        # own tests, so this doesn't change any other fit.
+        if {"DM1", "DM2"} & set(self.extrapars) and (
+            "DMEPOCH" not in self.m_base.params or self.m_base["DMEPOCH"].value is None
+        ):
+            self.extrapars["DMEPOCH"] = self.m_base["PEPOCH"].value
         if self.timfile is not None:
             self.m, self.t = get_model_and_toas(
                 self.parfile, self.timfile, **self.extrapars

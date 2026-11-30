@@ -327,7 +327,7 @@ def summarize_Ftest(
                         if Ftest_dict[fk][ffk][fffk] is not None:
                             if Ftest_dict[fk][ffk][fffk]['ft'] > alpha_remove:
                                 remove_params.append(fffk)
-                elif ffk == 'FD':
+                elif ffk in ('FD', 'DM'):
                     continue
                 else:
                     if Ftest_dict[fk][ffk] is not None: # This is added because some parameters fail ftest due to max convergence limit and hence are defaulted to None
@@ -346,14 +346,14 @@ def summarize_Ftest(
                         if Ftest_dict[fk][ffk][fffk] is not None:
                             if Ftest_dict[fk][ffk][fffk]['ft'] <= alpha_add:
                                 add_params.append(fffk)
-                elif ffk == 'FD':
+                elif ffk in ('FD', 'DM'):
                     continue
                 else:
                     if Ftest_dict[fk][ffk] is not None:
                         if Ftest_dict[fk][ffk]['ft'] is not None:
                             if Ftest_dict[fk][ffk]['ft'] <= alpha_add:
                                 add_params.append(ffk)
-        # Policy is to never add additional spin derivatives in general
+        # F2, DM1 and DM2 are never added or removed, only flagged when significant (below)
         elif fk == 'F':
             pass
     
@@ -415,6 +415,29 @@ def summarize_Ftest(
     # Say where the history overrode the new results, next to the recommendations
     for note in history_notes:
         print(note)
+    # Flag F2, DM1 and DM2 when significant, by the same rules as the table's '***'
+    flagged = []
+    if Ftest_dict.get('F', {}).get('F2') is not None:
+        f2_in_model = 'F2' in fitter.model.params and bool(fitter.model.F2.value)
+        if Ftest_dict['F']['F2']['ft'] <= (alpha_remove if f2_in_model else alpha_add):
+            flagged.append(('F2', Ftest_dict['F']['F2']['ft']))
+    # DM2 is tested on top of DM1, so they are stepped through like FD: when adding, up to the first term that isn't
+    # significant; when removing (from DM2 down), up to the first term that is worth keeping
+    for adding, section in ((True, Ftest_dict['Add']), (False, Ftest_dict['Remove'])):
+        terms_before = []
+        for label, ftest_dict in compare_with_row_above(list(section.get('DM', {}).items()), Ftest_dict['initial'],
+                                                        adding):
+            if ftest_dict is None or np.isnan(ftest_dict['ft']):
+                break
+            significant = ftest_dict['ft'] <= (alpha_add if adding else alpha_remove)
+            if significant:
+                flagged += [(term, ftest_dict['ft']) for term in label.split(', ') if term not in terms_before]
+            if significant != adding:
+                break
+            terms_before = label.split(', ')
+    for name, Fstatistic in flagged:
+        print(f"{name} is significant (F = {Fstatistic:.3g}). The F-tests flag it for review, but don't recommend "
+              "adding or removing it.")
 
     return add_statement, remove_statement
     
@@ -429,7 +452,8 @@ def run_Ftests(
     ncpu: int = 1
 ) -> dict:
     """
-    This is the main convenience function to run the F-tests for F2, PX, binary parameters, FD and FB parameters.
+    This is the main convenience function to run the F-tests for F2, DM1, DM2, PX, binary parameters, FD and FB
+    parameters. F2, DM1 and DM2 are only flagged when significant, never recommended for adding or removing.
     The test fits are set up and run by `pint_pal.parallel_fit.TestFitter`. The tests, chi2, degrees of freedom
     and F-statistic values are all printed in a nice human readable format.
 
@@ -502,20 +526,21 @@ def run_Ftests(
             numbers = sorted(int(p[2:]) for p in params)
             key = f"FB{numbers[0]}+" if remove else f"FB{numbers[-1]}"
             retdict.setdefault('FB', {})[key] = ftest_dict
-        elif params[0].startswith('FD'):
-            # Added terms are listed upwards (FD3, FD4), removed terms downwards (FD2, FD1)
+        elif params[0][:2] in ('FD', 'DM'):
+            # Added terms are listed upwards (FD3, FD4), removed terms downwards (FD2, FD1); likewise DM1 and DM2
             params = sorted(params, key=lambda p: int(p[2:]), reverse=remove)
-            section.setdefault('FD', {})[", ".join(params)] = ftest_dict
+            section.setdefault(params[0][:2], {})[", ".join(params)] = ftest_dict
         elif params == ['F2']:
             retdict.setdefault('F', {})['F2'] = ftest_dict
         elif params == ['PX']:
             section['PX'] = ftest_dict
         else:
             section.setdefault('Binary', {})[", ".join(params)] = ftest_dict
-    # List the FD tests from fewest to most terms
+    # List the FD and DM tests from fewest to most terms
     for section in (retdict['Add'], retdict['Remove']):
-        if 'FD' in section:
-            section['FD'] = dict(sorted(section['FD'].items(), key=lambda item: item[0].count(',')))
+        for key in ('FD', 'DM'):
+            if key in section:
+                section[key] = dict(sorted(section[key].items(), key=lambda item: item[0].count(',')))
 
     # Print the table, then a summary of the F-tests results and suggestions
     print_Ftest_table(retdict, fitter, alpha_add=alpha_add, alpha_remove=alpha_remove)
@@ -532,7 +557,7 @@ def compare_with_row_above(
     adding: bool
 ) -> list:
     """
-    Gives each test in an FD or FB series the F-statistic comparing it with the test before it (the first test with
+    Gives each test in an FD, FB or DM series the F-statistic comparing it with the test before it (the first test with
     the initial model), which is the comparison that decides how many terms to add or remove.
 
     Parameters
@@ -579,8 +604,8 @@ def print_Ftest_table(
     Prints the F-test results from `run_Ftests()` as a table: the initial model, then every test that adds parameters,
     then every test that removes them (each section only if it has tests).
 
-    Each FD and FB test is compared with the one before it in its series (the first with the initial model), as when
-    deciding how many terms to add or remove; every other test is compared with the initial model.
+    Each FD, FB and DM test is compared with the one before it in its series (the first with the initial model), as
+    when deciding how many terms to add or remove; every other test is compared with the initial model.
 
     Parameters
     ----------
@@ -598,7 +623,7 @@ def print_Ftest_table(
     removing_rows = []
     for action, rows in (('Add', adding_rows), ('Remove', removing_rows)):
         for key, value in Ftest_dict[action].items():
-            if key == 'FD':
+            if key in ('FD', 'DM'):
                 rows.extend(compare_with_row_above(list(value.items()), Ftest_dict['initial'], action == 'Add'))
             elif key == 'Binary':
                 rows.extend(value.items())
@@ -635,6 +660,6 @@ def print_Ftest_table(
             print(heading)
         for label, ftest_dict in rows:
             report_ptest(label, ftest_dict, adding, alpha_add, alpha_remove)
-    if Ftest_dict['Add'].get('FD') or Ftest_dict['Remove'].get('FD') or Ftest_dict.get('FB'):
-        print("Note: each FD and FB row is compared with the row above it (the first with the initial model).\n"
+    if any(Ftest_dict[action].get(key) for action in ('Add', 'Remove') for key in ('FD', 'DM')) or Ftest_dict.get('FB'):
+        print("Note: each FD, FB and DM row is compared with the row above it (the first with the initial model).\n"
               "All other rows are compared with the initial model.")
