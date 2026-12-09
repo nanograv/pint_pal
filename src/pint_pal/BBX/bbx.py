@@ -43,6 +43,7 @@ import pint.utils
 from pint.models.timing_model import TimingModel
 from pint.models.dispersion_model import DispersionDM, DispersionDMX
 
+import pint_pal
 import pint_pal.lite_utils as lu
 import pint_pal.noise_utils as nu
 
@@ -266,6 +267,7 @@ class SolarWindConfig:
     swx_kwargs: Mapping[str, Any] = field(default_factory=dict)
 
     f107_file: Optional[str] = None
+    _f107_file: Optional[str] = field(init=False, repr=False)
     use_f107: bool = True
     f107_use_adjusted: bool = True
     f107_smooth_days: int = 391
@@ -276,6 +278,23 @@ class SolarWindConfig:
     
     solar_cycle_k: Optional[float] = None # for multiplicative form - either value here or use b1/ne1au default
     solar_cycle_beta1: float = 1/14.10    # for additive form [cm^-3] - from Jeremy's proxy regression
+
+    @property
+    def _f107_file_(self):
+        if self._f107_file is not None:
+            # resolve path relative to DATA_ROOT
+            data_root = pint_pal.config.DATA_ROOT
+            path = os.path.join(data_root, self._f107_file)
+            return os.path.realpath(path)
+        else:
+            return None
+
+    # A setter is needed inside the generated __init__,
+    # even though this is a frozen dataclass, so should be read-only.
+    # The generated __setattr__ blocks external attempts to use this.
+    @_f107_file_.setter
+    def _f107_file_(self, value):
+        object.__setattr__(self, '_f107_file', value)
 
     def validate(self) -> None:
         # Normalize for robust validation (runner may also normalize, but config should be stable).
@@ -337,6 +356,9 @@ class SolarWindConfig:
             else:
                 if not isinstance(self.solar_cycle_beta1, (int, float, np.floating)):
                     raise ValueError("SolarWindConfig.solar_cycle_beta1 must be numeric for additive proxy form.")
+
+# Replace field with property AFTER dataclass machinery has worked
+SolarWindConfig.f107_file = SolarWindConfig._f107_file_
 
 @dataclass(frozen=True)
 class BBXConfig:
