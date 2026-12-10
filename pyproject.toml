@@ -18,11 +18,11 @@ authors = [
 ]
 description = "A long-lived repository for NANOGrav Pulsar Timing analysis work."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "ruamel.yaml",
     "pint_pulsar>=1.1.8",
-    "enterprise-pulsar>=3.5.0",
+    "enterprise-pulsar>=3.5.1",
     "enterprise-extensions>=v2.4.1",
     "pytest",
     "nbconvert",
@@ -37,7 +37,7 @@ dependencies = [
     "la-forge",
     "arviz",
     "dill",
-    "discovery @ git+https://github.com/nanograv/discovery",
+    "discovery-pulsar>=0.6.0",
     "fastshermanmorrison-pulsar",
     "jax",
     "loguru",
@@ -45,7 +45,6 @@ dependencies = [
     "optax",
     "pandas",
     "threadpoolctl",
-    "scikit-sparse>=0.4.5",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -73,24 +72,13 @@ channels = ["conda-forge"]
 platforms = ["linux-64", "linux-aarch64"]
 
 [tool.pixi.environments]
-py311 = { dependencies = { python = "3.11.*" } }
 py312 = { dependencies = { python = "3.12.*" } }
 py313 = { dependencies = { python = "3.13.*" } }
 py314 = { dependencies = { python = "3.14.*" } }
+py315 = { dependencies = { python = "3.15.*" } }
 
 [tool.pixi.dependencies]
-gcc = "*"
-setuptools = "*"
-cython = ">=3.2.4"
-suitesparse = "*"
-
-[tool.pixi.pypi-options]
-no-build-isolation = ["scikit-sparse"] # so it can find pixi's suitesparse
-
-[tool.pixi.activation.env]
-CPATH = "$CONDA_PREFIX/include/suitesparse"
-LIBRARY_PATH = "$CONDA_PREFIX/lib"
-LD_LIBRARY_PATH = "$CONDA_PREFIX/lib"
+scikit-sparse = ">=0.5.1"
 
 [tool.pixi.pypi-dependencies]
 pint-pal = { path = ".", editable = true }
