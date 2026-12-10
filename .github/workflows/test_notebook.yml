@@ -20,7 +20,7 @@ jobs:
     - uses: ./.github/actions/run-tests
       with:
         environment: ${{ matrix.environment }}
-        artifact-suffix: ${{ matrix.environment }}
+        artifact-suffix: ${{ matrix.environment }}-amd64
 
   test-arm64:
     runs-on: ubuntu-26.04-arm
@@ -33,4 +33,4 @@ jobs:
     - uses: ./.github/actions/run-tests
       with:
         environment: ${{ matrix.environment }}
-        artifact-suffix: ${{ matrix.environment }}-arm
+        artifact-suffix: ${{ matrix.environment }}-arm64
