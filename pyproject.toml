@@ -78,7 +78,9 @@ py314 = { dependencies = { python = "3.14.*" } }
 py315 = { dependencies = { python = "3.15.*" } }
 
 [tool.pixi.dependencies]
-h5py = "*"
+h5py = ">=3.4.0"
+pyarrow = ">=19.0"
+healpy = ">=1.14.0"
 scikit-sparse = ">=0.5.1"
 
 [tool.pixi.pypi-dependencies]
