@@ -9,28 +9,28 @@ on:
       - main
 
 jobs:
-  test:
+  test-amd64:
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
-        environment: ["py311", "py312", "py313", "py314"]
+        environment: ["py312", "py313", "py314", "py315"]
     steps:
     - uses: actions/checkout@v7
     - uses: ./.github/actions/run-tests
       with:
         environment: ${{ matrix.environment }}
-        artifact-suffix: ${{ matrix.environment }}
+        artifact-suffix: ${{ matrix.environment }}-amd64
 
-  test-arm:
+  test-arm64:
     runs-on: ubuntu-26.04-arm
     strategy:
       fail-fast: false
       matrix:
-        environment: ["py314"]
+        environment: ["py315"]
     steps:
     - uses: actions/checkout@v7
     - uses: ./.github/actions/run-tests
       with:
         environment: ${{ matrix.environment }}
-        artifact-suffix: ${{ matrix.environment }}-arm
+        artifact-suffix: ${{ matrix.environment }}-arm64
