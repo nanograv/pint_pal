@@ -43,8 +43,10 @@ import pint.utils
 from pint.models.timing_model import TimingModel
 from pint.models.dispersion_model import DispersionDM, DispersionDMX
 
+import pint_pal
 import pint_pal.lite_utils as lu
 import pint_pal.noise_utils as nu
+from pint_pal.packageconfiguration import ResolvedPath
 
 from astropy.stats import bayesian_blocks
 
@@ -265,7 +267,7 @@ class SolarWindConfig:
     # kwargs for SWX + conjunction_anchor="bb" (passed into SolarWindProxy.build_swx_bb_edges_from_proxy)
     swx_kwargs: Mapping[str, Any] = field(default_factory=dict)
 
-    f107_file: Optional[str] = None
+    f107_file: str = ResolvedPath(default="")
     use_f107: bool = True
     f107_use_adjusted: bool = True
     f107_smooth_days: int = 391
@@ -311,7 +313,7 @@ class SolarWindConfig:
             raise ValueError("SolarWindConfig.f107_use_adjusted must be boolean.")
 
         if self.use_f107:
-            if self.f107_file is None or not isinstance(self.f107_file, str) or not self.f107_file.strip():
+            if not isinstance(self.f107_file, str) or not self.f107_file.strip():
                 raise ValueError("SolarWindConfig.f107_file must be a non-empty string when use_f107=True.")
             if not isinstance(self.f107_smooth_days, (int, np.integer)) or int(self.f107_smooth_days) < 1:
                 raise ValueError("SolarWindConfig.f107_smooth_days must be a positive integer.")
