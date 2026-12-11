@@ -6089,22 +6089,33 @@ def get_tm_delays(payload, psr_name=None):
     return out, F_tm, coeffs_tm
 
 
-def _extract_ne_sw_reference(model):
-    r"""Extract the reference NE_SW value from a PINT timing model.
+def _extract_ne_sw_reference(model, toas_mjd=None):
+    r"""Extract the reference n_E from a PINT timing model.
 
     Parameters
     ----------
     model : pint.models.TimingModel or None
         PINT timing model.
+    toas_mjd : array_like, optional
+        TOA epochs (TDB MJD). Needed for ``SolarWindProxyRegression``, whose
+        reference n_E is time dependent.
 
     Returns
     -------
-    float or None
-        NE_SW in cm\ :sup:`-3`, or None.
+    float, numpy.ndarray or None
+        NE_SW in cm\ :sup:`-3`; for the proxy regression model,
+        SWPRBETA0 + SWPRBETA1 * P(t - SWPRLAG) at ``toas_mjd``; or None.
     """
     if model is None:
         return None
     try:
+        if 'SolarWindProxyRegression' in getattr(model, 'components', {}) and toas_mjd is not None:
+            comp = model.components['SolarWindProxyRegression']
+            series = comp.smoothed_proxy()
+            lag = comp.SWPRLAG.quantity.to_value(u.day)
+            proxy = series.evaluate(np.asarray(toas_mjd, dtype=float) - lag,
+                                    limits='ignore').to_value(series.unit)
+            return float(comp.SWPRBETA0.value) + float(comp.SWPRBETA1.value) * proxy
         if hasattr(model, 'NE_SW'):
             return float(model.NE_SW.value)
     except Exception:
@@ -6979,10 +6990,10 @@ def plot_gp_sw_ne(
     # Add timing-model reference NE_SW for total n_E (mode 3 only)
     ref_ne = None
     if include_tm_values:
-        ref_ne = _extract_ne_sw_reference(model)
+        ref_ne = _extract_ne_sw_reference(model, payload['toas_mjd'])
         if ref_ne is not None:
             ne_signal = ne_signal + ref_ne
-            log.info(f"Added NE_SW={ref_ne} cm^-3 to SW n_E signal.")
+            log.info(f"Added reference n_E (mean {np.mean(ref_ne):.3g} cm^-3) to SW n_E signal.")
 
     # Remove each realization's own offset, in n_E units.
     if zero_mean:
