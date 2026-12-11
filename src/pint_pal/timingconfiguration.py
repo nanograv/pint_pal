@@ -520,7 +520,7 @@ class TimingConfiguration:
         if os.path.exists(excised_path):
             return excised_path
         else:
-            log.info(
+            log.warning(
                 f"Excised tim file {excised_path} not found, "
                 "fall back on raw tim files"
             )
