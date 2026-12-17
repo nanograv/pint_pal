@@ -49,6 +49,30 @@ class PackageConfiguration:
             if key in config:
                 setattr(self, key, config[key])
 
+class ResolvedPath:
+    """
+    A descriptor which normalizes a path by resolving it relative to DATA_ROOT.
+    """
+    def __init__(self, default: str | None = None):
+        self.default = default
+
+    def __set_name__(self, owner: type, name: str):
+        self.public_name = name
+        self.private_name = '_' + name
+
+    def __get__(self, instance, owner: type) -> str:
+        if instance is None and self.default is not None:
+            return self.default
+        relpath = getattr(instance, self.private_name)
+        if not relpath:
+            return relpath
+        data_root = pint_pal.config.DATA_ROOT
+        abspath = os.path.join(data_root, relpath)
+        return os.path.realpath(abspath)
+
+    def __set__(self, instance, value: str):
+        object.__setattr__(instance, self.private_name, value)
+
 def set_data_root(path):
     """
     Set the root directory of the data repository to be used with PINT Pal.

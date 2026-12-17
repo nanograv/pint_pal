@@ -507,10 +507,24 @@ class TimingConfiguration:
 
     def get_excised(self):
         """ Return excised-tim file if set and exists"""
-        if 'excised-tim' in self.config['intermediate-results'].keys() and self.config['intermediate-results']['excised-tim']:
-            if os.path.exists(self.config['intermediate-results']['excised-tim']):
-                return self.config['intermediate-results']['excised-tim']
-        return None
+        excised_path = self.config['intermediate-results'].get('excised-tim')
+        if not excised_path:
+            log.info(
+                "No excised tim file specified, "
+                "fall back on raw tim files"
+            )
+            return None
+
+        excised_path = os.path.join(pint_pal.config.DATA_ROOT, excised_path)
+        excised_path = os.path.realpath(excised_path)
+        if os.path.exists(excised_path):
+            return excised_path
+        else:
+            log.warning(
+                f"Excised tim file {excised_path} not found, "
+                "fall back on raw tim files"
+            )
+            return None
 
     def get_mjd_start(self):
         """Return mjd-start quantity (applies units days)"""
