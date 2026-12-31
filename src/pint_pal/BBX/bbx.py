@@ -393,8 +393,8 @@ class ProxyConfig:
     epoch_tol_days: float = 2.5
     use_inv_nu2: bool = True
     ref_freq: Optional[float] = None
-    min_channels: int = 2
-    min_unique_channels: int = 2
+    min_channels: int = 3  # Usable measurements after filtering and clipping
+    min_unique_channels: int = 3  # Distinct frequencies among those measurements
     min_x_span: float = 1.066e-07
     min_snr_b: float = 0.0
     clip_resid_outliers: bool = False
@@ -422,12 +422,12 @@ class ProxyConfig:
         if self.signal_source == "chromatic":
             if self.epoch_tol_days <= 0:
                 raise ValueError("ProxyConfig.epoch_tol_days must be positive.")
-            if self.min_channels < 1:
-                raise ValueError("ProxyConfig.min_channels must be >= 1.")
-            if self.min_unique_channels < 1:
-                raise ValueError("ProxyConfig.min_unique_channels must be >= 1.")
-            if self.min_unique_channels > self.min_channels:
-                raise ValueError("min_unique_channels cannot exceed min_channels.")
+            # These are independent lower bounds. A line needs two distinct
+            # frequencies and at least one residual degree of freedom.
+            if not isinstance(self.min_channels, (int, np.integer)) or self.min_channels < 3:
+                raise ValueError("ProxyConfig.min_channels must be an integer >= 3 for residual variance estimation.")
+            if not isinstance(self.min_unique_channels, (int, np.integer)) or self.min_unique_channels < 2:
+                raise ValueError("ProxyConfig.min_unique_channels must be an integer >= 2 for a chromatic slope.")
             if self.min_x_span < 0:
                 raise ValueError("ProxyConfig.min_x_span must be >= 0.")
             if self.min_snr_b < 0:
@@ -3712,7 +3712,8 @@ class DispersionMeasureProxy:
     
         If `yerr` is provided, weights are w = 1/yerr^2 (with a robust floor for non-positive
         errors). If `yerr` is None (or unusable), uniform weights are used. Uncertainties
-        (sa, sb) are estimated from the weighted residual variance with dof = max(1, n-2).
+        (sa, sb) use the weighted residual variance with n - 2 degrees of freedom.
+        Fewer than three measurements or a singular fit yield NaN estimates.
     
         Parameters
         ----------
@@ -3752,7 +3753,8 @@ class DispersionMeasureProxy:
         T1 = np.sum(w * x * y)
         det = S0 * S2 - S1 * S1
 
-        if not np.isfinite(det) or det <= 0:
+        dof = x.size - 2
+        if dof <= 0 or not np.isfinite(det) or det <= 0:
             a = b = sa = sb = np.nan
             if return_metrics:
                 metrics = {
@@ -3767,7 +3769,6 @@ class DispersionMeasureProxy:
         a = (S2 * T0 - S1 * T1) / det
         b = (S0 * T1 - S1 * T0) / det
 
-        dof = max(1, int(len(x) - 2))
         yhat = a + b * x
         s2 = np.sum(w * (y - yhat) ** 2) / dof
 
@@ -3869,7 +3870,7 @@ class DispersionMeasureProxy:
         Epoch acceptance / quality cuts
         -------------------------------
         An epoch is skipped unless it passes:
-          - minimum channels: g.size >= cfg.min_channels
+          - at least cfg.min_channels measurements before and after filtering and clipping
           - finite data (and positive errors if resid_err provided)
           - minimum distinct x channels: unique(x) >= cfg.min_unique_channels and >= 2
           - minimum x span: (max(x) - min(x)) >= cfg.min_x_span
@@ -3958,11 +3959,17 @@ class DispersionMeasureProxy:
                 self._log_fail("no_valid_points", mjd=mjd, g_idx=epoch_idx, g=g, fail_log=fail_log)
                 continue
 
-            if np.unique(xv).size < int(cfg.min_unique_channels):
+            if xv.size < cfg.min_channels:
+                self._log_fail("insufficient_valid_channels", mjd=mjd, g_idx=epoch_idx, g=g,
+                               n_used=int(xv.size), fail_log=fail_log)
+                continue
+
+            n_unique = np.unique(xv).size
+            if n_unique < cfg.min_unique_channels:
                 self._log_fail("min_unique_channels", mjd=mjd, g_idx=epoch_idx, g=g, n_used=int(xv.size), fail_log=fail_log)
                 continue
                 
-            if np.unique(xv).size < 2:
+            if n_unique < 2:
                 self._log_fail("rank_deficient_x", mjd=mjd, g_idx=epoch_idx, g=g, n_used=int(xv.size), fail_log=fail_log)
                 continue
                 
