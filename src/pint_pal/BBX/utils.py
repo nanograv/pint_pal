@@ -789,3 +789,45 @@ def running_median_1d(
         out[i] = np.nanmedian(x[lo:hi])
 
     return out
+
+
+# DMX and SWX interval coverage
+def pint_ranges(edges, toas):
+    """Assign exact interior ties to the following bin, as in numpy.histogram."""
+    t = np.asarray(toas.table["mjd_float"], dtype=float)
+    edges = np.asarray(edges, dtype=float)
+    if (edges.ndim != 1 or edges.size < 2 or not np.isfinite(edges).all()
+            or np.any(np.diff(edges) <= 0)):
+        raise ValueError("Expected strictly increasing finite MJD edges")
+    if not np.isfinite(t).all() or np.any((t < edges[0]) | (t > edges[-1])):
+        raise ValueError("Interval boundaries do not cover all TOAs")
+    hi = edges[1:].copy()
+    # PINT selects both endpoints. Only move shared boundaries that hit data.
+    ties = np.isin(hi[:-1], t)
+    hi[:-1][ties] = np.nextafter(hi[:-1][ties], -np.inf)
+    # PINT's SWX validation excludes the upper endpoint, even though its
+    # delay selector includes it. Keep the last sample inside both conventions.
+    if np.any(t == hi[-1]):
+        hi[-1] = np.nextafter(hi[-1], np.inf)
+    return list(zip(edges[:-1], hi))
+
+
+def validate_coverage(model, toas, family):
+    """Count memberships using the parsed MJD bounds used by PINT's delay selector."""
+    t = np.asarray(toas.table["mjd_float"], dtype=float)
+    hits = np.zeros(t.size, dtype=int)
+    counts = []
+    prefix = {"DMX": "DMX_", "SWX": "SWXDM_"}[family]
+    for index in sorted(model.get_prefix_mapping(prefix)):
+        lo = getattr(model, f"{family}R1_{index:04d}").quantity.mjd
+        hi = getattr(model, f"{family}R2_{index:04d}").quantity.mjd
+        selected = (lo <= t) & (t <= hi)
+        hits += selected
+        counts.append(np.count_nonzero(selected))
+    if np.any(hits != 1):
+        raise ValueError(
+            f"{family} coverage: {np.sum(hits == 0)} uncovered, "
+            f"{np.sum(hits > 1)} multiply covered TOAs; "
+            f"first affected MJDs: {t[hits != 1][:5]}"
+        )
+    return np.asarray(counts, dtype=int)
