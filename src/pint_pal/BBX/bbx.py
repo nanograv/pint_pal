@@ -52,6 +52,8 @@ from astropy.stats import bayesian_blocks
 
 # Personal modules
 from .utils import (
+    pint_ranges,
+    validate_coverage,
     handle_diagnostics,
     handle_diagnostics_multi,
     combine_repeated_toas,
@@ -391,8 +393,8 @@ class ProxyConfig:
     epoch_tol_days: float = 2.5
     use_inv_nu2: bool = True
     ref_freq: Optional[float] = None
-    min_channels: int = 2
-    min_unique_channels: int = 3
+    min_channels: int = 3  # Usable measurements after filtering and clipping
+    min_unique_channels: int = 3  # Distinct frequencies among those measurements
     min_x_span: float = 1.066e-07
     min_snr_b: float = 0.0
     clip_resid_outliers: bool = False
@@ -420,12 +422,12 @@ class ProxyConfig:
         if self.signal_source == "chromatic":
             if self.epoch_tol_days <= 0:
                 raise ValueError("ProxyConfig.epoch_tol_days must be positive.")
-            if self.min_channels < 1:
-                raise ValueError("ProxyConfig.min_channels must be >= 1.")
-            if self.min_unique_channels < 1:
-                raise ValueError("ProxyConfig.min_unique_channels must be >= 1.")
-            if self.min_unique_channels > self.min_channels:
-                raise ValueError("min_unique_channels cannot exceed min_channels.")
+            # These are independent lower bounds. A line needs two distinct
+            # frequencies and at least one residual degree of freedom.
+            if not isinstance(self.min_channels, (int, np.integer)) or self.min_channels < 3:
+                raise ValueError("ProxyConfig.min_channels must be an integer >= 3 for residual variance estimation.")
+            if not isinstance(self.min_unique_channels, (int, np.integer)) or self.min_unique_channels < 2:
+                raise ValueError("ProxyConfig.min_unique_channels must be an integer >= 2 for a chromatic slope.")
             if self.min_x_span < 0:
                 raise ValueError("ProxyConfig.min_x_span must be >= 0.")
             if self.min_snr_b < 0:
@@ -1583,6 +1585,7 @@ class BaseFits:
                 d = np.diff(sorted_edges)
                 mask = np.concatenate(([True], d > tol))
                 edges = sorted_edges[mask] # Drop duplicates & merge edges that are < tol day
+                edges = np.unique(np.r_[edges[edges < t_end - tol], t_start, t_end])
     
                 # Sanity Check: first and last bin will be off if using conjunction anchoring, check the rest
                 diffs = np.diff(edges)
@@ -1644,15 +1647,16 @@ class BaseFits:
                 edges = np.append(edges_tmp, t_end)
     
             # Step 2c: Build temporary SWX model to get scaling factors
+            ranges = pint_ranges(edges, toas)
             segment_texts: List[str] = []
-            for i, (r1, r2) in enumerate(zip(edges[:-1], edges[1:]), start=1):
+            for i, (r1, r2) in enumerate(ranges, start=1):
                 tag = f"{i:04d}"
                 segment_texts.extend(
                     [
                         f"SWXDM_{tag} 1.0",        # placeholder amplitudes
                         f"SWXP_{tag} {swp}",       # power-law index
-                        f"SWXR1_{tag} {r1:.6f}",   # segment start
-                        f"SWXR2_{tag} {r2:.6f}",   # segment end
+                        f"SWXR1_{tag} {r1:.17g}",   # segment start
+                        f"SWXR2_{tag} {r2:.17g}",   # segment end
                     ]
                 )
     
@@ -1678,7 +1682,7 @@ class BaseFits:
             scalings = model_with_segments.get_swscalings()  # One scale factor per SWXDM_i bin
     
             # Step 2d: Define final SWXDM block with scaled amplitudes
-            for i, ((r1, r2), scale) in enumerate(zip(zip(edges[:-1], edges[1:]), scalings), start=1):
+            for i, ((r1, r2), scale) in enumerate(zip(ranges, scalings), start=1):
                 tag = f"{i:04d}"
                 dm_scaled = max_dm * scale
                 dm_scaled_val = dm_scaled.to_value(u.pc / u.cm**3)
@@ -1686,8 +1690,8 @@ class BaseFits:
                     [
                         f"SWXDM_{tag} {dm_scaled_val:.6f} 1 0",  # fit amplitude
                         f"SWXP_{tag} {swp}",                     # freeze the rest; exponent
-                        f"SWXR1_{tag} {r1:.6f}",                 # Start bin
-                        f"SWXR2_{tag} {r2:.6f}",                 # End bin
+                        f"SWXR1_{tag} {r1:.17g}",                 # Start bin
+                        f"SWXR2_{tag} {r2:.17g}",                 # End bin
                     ]
                 )
     
@@ -1868,6 +1872,8 @@ class BaseFits:
         else:
             model = pint.models.get_model(par_source)
         # Custom check if any TOA in SWX segments
+        if "SolarWindDispersionX" in model.components:
+            validate_coverage(model, toas, "SWX")
         model.find_empty_masks(toas, freeze=True)
 
         # Freeze global DM terms or all SW DM variation will be absorbed into it
@@ -3706,7 +3712,8 @@ class DispersionMeasureProxy:
     
         If `yerr` is provided, weights are w = 1/yerr^2 (with a robust floor for non-positive
         errors). If `yerr` is None (or unusable), uniform weights are used. Uncertainties
-        (sa, sb) are estimated from the weighted residual variance with dof = max(1, n-2).
+        (sa, sb) use the weighted residual variance with n - 2 degrees of freedom.
+        Fewer than three measurements or a singular fit yield NaN estimates.
     
         Parameters
         ----------
@@ -3746,7 +3753,8 @@ class DispersionMeasureProxy:
         T1 = np.sum(w * x * y)
         det = S0 * S2 - S1 * S1
 
-        if not np.isfinite(det) or det <= 0:
+        dof = x.size - 2
+        if dof <= 0 or not np.isfinite(det) or det <= 0:
             a = b = sa = sb = np.nan
             if return_metrics:
                 metrics = {
@@ -3761,7 +3769,6 @@ class DispersionMeasureProxy:
         a = (S2 * T0 - S1 * T1) / det
         b = (S0 * T1 - S1 * T0) / det
 
-        dof = max(1, int(len(x) - 2))
         yhat = a + b * x
         s2 = np.sum(w * (y - yhat) ** 2) / dof
 
@@ -3863,7 +3870,7 @@ class DispersionMeasureProxy:
         Epoch acceptance / quality cuts
         -------------------------------
         An epoch is skipped unless it passes:
-          - minimum channels: g.size >= cfg.min_channels
+          - at least cfg.min_channels measurements before and after filtering and clipping
           - finite data (and positive errors if resid_err provided)
           - minimum distinct x channels: unique(x) >= cfg.min_unique_channels and >= 2
           - minimum x span: (max(x) - min(x)) >= cfg.min_x_span
@@ -3952,11 +3959,17 @@ class DispersionMeasureProxy:
                 self._log_fail("no_valid_points", mjd=mjd, g_idx=epoch_idx, g=g, fail_log=fail_log)
                 continue
 
-            if np.unique(xv).size < int(cfg.min_unique_channels):
+            if xv.size < cfg.min_channels:
+                self._log_fail("insufficient_valid_channels", mjd=mjd, g_idx=epoch_idx, g=g,
+                               n_used=int(xv.size), fail_log=fail_log)
+                continue
+
+            n_unique = np.unique(xv).size
+            if n_unique < cfg.min_unique_channels:
                 self._log_fail("min_unique_channels", mjd=mjd, g_idx=epoch_idx, g=g, n_used=int(xv.size), fail_log=fail_log)
                 continue
                 
-            if np.unique(xv).size < 2:
+            if n_unique < 2:
                 self._log_fail("rank_deficient_x", mjd=mjd, g_idx=epoch_idx, g=g, n_used=int(xv.size), fail_log=fail_log)
                 continue
                 
@@ -4811,10 +4824,11 @@ class BBX:
         tbreak = sorted(list(np.asarray(tbreak, float)))  # Sort for binning logic later
         dt = np.diff(np.array(tbreak))  # time intervals e.g. bin widths
 
-        # Delete the latter (right) bound of bin if dt violates mintime merging it
-        while np.any(dt < mintime.to_value(u.d)):
+        # Merge the last bin backward. Never delete either outside boundary,
+        # even when the entire slice is shorter or sparser than requested.
+        while len(tbreak) > 2 and np.any(dt < mintime.to_value(u.d)):
             badindex = np.where(dt < mintime.to_value(u.d))[0][0]
-            del tbreak[badindex + 1]
+            del tbreak[min(badindex + 1, len(tbreak) - 2)]
             dt = np.diff(np.array(tbreak))  # Update after modifying tbreak
 
         # Recompute widths and counts
@@ -4845,9 +4859,9 @@ class BBX:
 
         # Merge bins with < mintoas
         # NOTE: allows bins to exceed maxtime if there aren't enough toas
-        while np.any(n < mintoas):
+        while len(tbreak) > 2 and np.any(n < mintoas):
             badindex = np.where(n < mintoas)[0][0]
-            del tbreak[badindex + 1]  # remove latter (right) bound merging it
+            del tbreak[min(badindex + 1, len(tbreak) - 2)]
             n = np.histogram(toas.get_mjds().value, bins=tbreak)[0]  # recompute count
 
         return tbreak, n
@@ -4952,7 +4966,7 @@ class BBX:
             in_slice = (global_edges > start - float(eps)) & (global_edges < stop + float(eps))
             seg_edges = np.unique(np.concatenate([[start], global_edges[in_slice], [stop]])).astype(float)
     
-            toa_slice = (mjds >= start) & (mjds < stop)
+            toa_slice = (mjds >= start) & ((mjds <= stop) if stop == mjdN else (mjds < stop))
             if not np.any(toa_slice):
                 continue
     
@@ -4987,7 +5001,7 @@ class BBX:
         for g0, g1 in gaps:
             all_edges.extend([float(g0), float(g1)])
     
-        edges = np.array(sorted(set(all_edges)), float)
+        edges = np.unique([mjd0, *all_edges, mjdN])
     
         diag: Optional[DMXGapAdjustDiagnostics]
         if return_diagnostics:
@@ -5111,6 +5125,7 @@ class BBX:
         if not np.all(np.isfinite(edges)) or not np.all(np.diff(edges) > 0):
             raise ValueError("[replace_dmx_model] ERROR: `edges` must be strictly increasing finite MJDs.")
 
+        ranges = pint_ranges(edges, toas)
         # Remove chosen DMX and/or DM components
         removed_components = []
         for cname, comp in list(model.components.items()):
@@ -5152,7 +5167,7 @@ class BBX:
 
         # Add the first DMX bin manually (index 0001)
         model.DMXR1_0001.value = float(edges[0])
-        model.DMXR2_0001.value = float(edges[1])
+        model.DMXR2_0001.value = float(ranges[0][1])
         model.DMX_0001.frozen = False
         model.DMXR1_0001.frozen = True
         model.DMXR2_0001.frozen = True
@@ -5161,7 +5176,7 @@ class BBX:
         if edges.size > 2:
             _ = model.add_DMX_ranges(
                 edges[1:-1],   # all remaining left edges
-                edges[2:],     # all remaining right edges
+                np.asarray([hi for _, hi in ranges[1:]]),
                 frozens=False  # Unfrozen = will be fit
             )
         print(f"→ Added {len(edges) - 1} DMX bins.")
@@ -5199,15 +5214,7 @@ class BBX:
         n_survive = len(idx_keep)
         removed = expected_initial - n_survive
 
-        if n_survive == 0:
-            print(f"[replace_dmx_model] WARNING: All {expected_initial} DMX bins were empty and removed.")
-            return model, np.zeros(0, dtype=int)
-
-        # Compute counts aligned with remaining bins
-        mjd_vals = toas.get_mjds().value
-        r1s = np.array([getattr(model, f"DMXR1_{i:04d}").value for i in idx_keep], float)
-        r2s = np.array([getattr(model, f"DMXR2_{i:04d}").value for i in idx_keep], float)
-        counts = np.array([(mjd_vals >= r1) & (mjd_vals < r2) for r1, r2 in zip(r1s, r2s)], bool).sum(axis=1)
+        counts = validate_coverage(model, toas, "DMX")
 
         # Final summary
         nz = int((counts > 0).sum())
